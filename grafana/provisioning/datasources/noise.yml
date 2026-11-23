@@ -1,0 +1,11 @@
+apiVersion: 1
+datasources:
+  - name: NoiseBridge
+    uid: noise-infinity
+    type: yesoreyeram-infinity-datasource
+    access: proxy
+    isDefault: true
+    jsonData:
+      auth_method: none
+      allowedHosts:
+        - http://host.docker.internal:8085
