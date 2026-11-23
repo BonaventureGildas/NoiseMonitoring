@@ -1,305 +1,85 @@
 # NoiseMonitoring
 
-## 1. Présentation du projet
+Projet universitaire Big Data : chaque ordinateur est un **capteur sonore** (micro → RMS → niveau relatif en dBFS) qui écrit ses mesures dans **Apache Cassandra** (DataStax Astra DB Serverless). Des capteurs virtuels permettent de générer un fort volume d'écritures et de mesurer les performances.
 
-**NoiseMonitoring** est une application de surveillance et d'analyse du niveau sonore conçue dans le cadre d'un projet académique de Big Data.
+## Architecture (Clean Architecture simplifiée)
 
-Elle permet de collecter des mesures sonores à partir des microphones des ordinateurs, de simuler plusieurs capteurs virtuels, de stocker les données dans **Apache Cassandra** et de visualiser leur évolution à travers **Grafana**.
-
-Le projet met particulièrement l'accent sur la gestion de données massives caractérisées par un flux important d'écritures.
-
-## 2. Problématique
-
-Les systèmes de surveillance sonore peuvent générer un grand volume de données à intervalles réguliers, notamment lorsque plusieurs capteurs fonctionnent simultanément.
-
-Ce projet étudie donc l'utilisation d'Apache Cassandra, une base de données NoSQL distribuée conçue pour assurer une haute disponibilité et supporter des charges d'écriture importantes.
-
-## 3. Objectifs
-
-- Collecter des données sonores en temps réel à partir des microphones.
-- Simuler plusieurs capteurs afin de générer un volume important de mesures.
-- Traiter les données audio pour obtenir des indicateurs numériques exploitables.
-- Stocker les mesures dans Apache Cassandra.
-- Effectuer des opérations de lecture et d'écriture.
-- Évaluer les performances de Cassandra à travers des benchmarks.
-- Visualiser les données collectées avec Grafana.
-- Étudier le comportement d'une architecture orientée vers les écritures intensives.
-
-## 4. Technologies utilisées
-
-| Technologie | Rôle |
-|---|---|
-| Python | Langage de développement |
-| NumPy | Traitement numérique des signaux audio |
-| SoundDevice | Capture audio |
-| Apache Cassandra | Stockage distribué des mesures |
-| Cassandra Python Driver | Communication avec Cassandra |
-| DataStax Astra DB | Hébergement de la base Cassandra distante |
-| Grafana | Visualisation des données |
-| Pytest | Tests automatisés |
-| Git et GitHub | Gestion de versions et collaboration |
-
-## 5. Architecture du projet
-
-Le projet adopte une organisation modulaire inspirée de la Clean Architecture afin de séparer les responsabilités.
-
-```text
-NoiseMonitoring/
-│
-├── src/
-│   ├── capture/
-│   │   ├── microphone.py
-│   │   └── audio_processor.py
-│   │
-│   ├── domain/
-│   │   ├── entities/
-│   │   │   └── noise_measurement.py
-│   │   └── interfaces/
-│   │       └── noise_repository.py
-│   │
-│   ├── application/
-│   │   ├── services/
-│   │   │   ├── noise_collection_service.py
-│   │   │   └── noise_query_service.py
-│   │   └── use_cases/
-│   │       ├── collect_noise.py
-│   │       └── get_noise_history.py
-│   │
-│   ├── infrastructure/
-│   │   ├── database/
-│   │   │   ├── cassandra_connection.py
-│   │   │   ├── cassandra_noise_repository.py
-│   │   │   └── schema.cql
-│   │   ├── simulation/
-│   │   │   └── sensor_simulator.py
-│   │   └── configuration/
-│   │       └── settings.py
-│   │
-│   └── presentation/
-│       └── console/
-│           └── menu.py
-│
-├── scripts/
-│   ├── create_schema.py
-│   ├── run_collection.py
-│   ├── run_simulation.py
-│   └── benchmarks/
-│       ├── write_benchmark.py
-│       ├── read_benchmark.py
-│       └── benchmark_report.py
-│
-├── tests/
-├── main.py
-├── requirements.txt
-├── .env.example
-├── .gitignore
-└── README.md
+```
+src/domain/          entités (NoiseMeasurement, SensorInfo), contrat NoiseRepository, calcul des buckets   (aucune dépendance externe)
+src/application/     services (collecte, simulation, lecture) + cas d'usage
+src/capture/         microphone.py (sounddevice), audio_processor.py (NumPy : RMS, dBFS)
+src/infrastructure/  Cassandra (connexion existante, repository, schema.cql, schema_manager), identité capteur, simulateur
+src/presentation/    menu console
+src/bootstrap.py     SEUL point de branchement sur cassandra_connection.py
 ```
 
-### Responsabilités des principaux modules
-
-- **Capture :** acquisition et traitement des données audio.
-- **Domain :** définition des entités métier et des interfaces.
-- **Application :** orchestration des opérations de collecte et de consultation.
-- **Infrastructure :** communication avec Cassandra, configuration et simulation des capteurs.
-- **Presentation :** interface utilisateur en ligne de commande.
-- **Scripts :** exécution de la collecte, de la simulation, de l'initialisation du schéma et des benchmarks.
-- **Tests :** vérification du bon fonctionnement des composants.
-
-## 6. Installation et configuration
-
-### 6.1 Prérequis
-
-- Windows, Linux ou macOS.
-- Python 3.11.9 recommandé pour l'environnement actuel du projet.
-- Git.
-- Un compte GitHub ayant accès au dépôt privé.
-- Un accès autorisé à la base Astra DB.
-- Un microphone pour la collecte réelle des données.
-- Docker Desktop si nécessaire pour les expérimentations Cassandra locales.
-- Grafana pour la visualisation.
-
-### 6.2 Récupérer le projet depuis GitHub
-
-Chaque membre doit d'abord accepter l'invitation à collaborer sur le dépôt GitHub privé.
-
-Ensuite, ouvrir un terminal et exécuter :
-
-```bash
-git clone https://github.com/USERNAME/NoiseMonitoring.git
-```
-
-Remplacer `USERNAME` par le nom du propriétaire du dépôt.
-
-Accéder au dossier du projet :
-
-```bash
-cd NoiseMonitoring
-```
-
-Cette opération récupère le code source et l'historique du projet sans récupérer les fichiers exclus par `.gitignore`, notamment les environnements virtuels et les secrets.
-
-### 6.3 Créer son environnement virtuel
-
-Chaque membre doit créer son propre environnement Python sur son ordinateur.
-
-```bash
-py -3.11 -m venv .venv
-```
-
-Sous Windows PowerShell, activer l'environnement :
+## Prérequis et installation (PowerShell)
 
 ```powershell
+python --version                      # 3.11.x
 .\.venv\Scripts\Activate.ps1
-```
-
-Vérifier la version de Python :
-
-```powershell
-python --version
-```
-
-Résultat attendu :
-
-```text
-Python 3.11.9
-```
-
-### 6.4 Installer les dépendances
-
-```bash
-python -m pip install --upgrade pip
-```
-
-```bash
 pip install -r requirements.txt
 ```
 
-Chaque membre possède ainsi son propre environnement de développement indépendant.
+## Configuration
 
-### 6.5 Configurer les variables d'environnement
+- `.env` : token Astra DB (jamais commité), et optionnellement `SENSOR_ID=salle-101` pour fixer l'identifiant du capteur (ne doit pas commencer par `sim-`).
+- `config/secure-connect-noise-monitoring.zip` : Secure Connect Bundle (jamais commité).
+- Vérifier : `git check-ignore -v .env config/secure-connect-noise-monitoring.zip` doit afficher deux règles de `.gitignore`.
+- Base : `noise-monitoring`, keyspace `noise_monitoring`, AWS us-east-2.
 
-Créer son fichier `.env` à partir du fichier d'exemple :
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Le fichier `.env` contient les paramètres personnels de connexion et d'identification du capteur.
-
-Exemple pour un membre :
-
-```env
-ASTRA_DB_APPLICATION_TOKEN=VOTRE_TOKEN_PERSONNEL
-ASTRA_DB_SECURE_CONNECT_BUNDLE=config/secure-connect-noise-monitoring.zip
-
-CASSANDRA_KEYSPACE=noise_monitoring
-
-SENSOR_ID=PC_01
-COLLECTION_INTERVAL_SECONDS=1
-```
-
-**Important :**
-
-- Chaque membre doit disposer d'un accès autorisé à la base Astra DB.
-- Chaque membre doit utiliser ses propres identifiants de connexion, fournis ou autorisés par le responsable de la base.
-- Le Secure Connect Bundle doit être téléchargé depuis Astra DB et placé dans le dossier `config/`.
-- Le `SENSOR_ID` doit être unique pour chaque ordinateur : PC_01, PC_02, PC_03, etc.
-- Le fichier `.env` ne doit jamais être envoyé sur GitHub.
-
-Les identifiants et le Secure Connect Bundle ne sont pas fournis dans le dépôt pour des raisons de sécurité.
-
-### 6.6 Vérifier la connexion à Astra DB
-
-Après avoir configuré le fichier `.env` et placé le Secure Connect Bundle, chaque membre peut tester la connexion :
+## Utilisation
 
 ```powershell
-python -c "from src.infrastructure.database.cassandra_connection import cassandra_connection; s=cassandra_connection.connect(); print('Connexion Astra DB réussie !'); cassandra_connection.close()"
+python scripts/setup_schema.py                 # dry-run : affiche CREATE/ALTER nécessaires, ne modifie rien
+python scripts/setup_schema.py --apply         # exécute (jamais de DROP)
+python main.py                                 # menu interactif
+python scripts/run_collection.py --list-devices
+python scripts/run_collection.py --duration 60 # micro réel
+python scripts/run_simulation.py --sensors 20 --rounds 30 --workers 8
 ```
 
-La connexion doit être opérationnelle avant de commencer les opérations de lecture et d'écriture.
+## Tests
 
-**Attention :** le schéma des tables Cassandra est en cours de conception collective. Le script `scripts/create_schema.py` ne doit pas être exécuté avant validation du schéma par l'équipe.
-
-## 7. Organisation du travail collaboratif avec Git
-
-Afin de limiter les conflits, les membres doivent éviter de travailler directement sur la branche principale.
-
-### Récupérer les dernières modifications
-
-Avant de commencer une tâche :
-
-```bash
-git pull origin main
+```powershell
+python -m pytest                    # unitaires : sans Internet ni token (fausse session Cassandra)
+python -m pytest -m integration     # intégration Astra DB réelle (écrit 1 mesure "sim-integration-test")
 ```
 
-Si l'équipe utilise une branche de développement dédiée, récupérer plutôt les modifications de cette branche.
+## Benchmarks
 
-### Créer une branche personnelle
-
-Exemple :
-
-```bash
-git checkout -b feature/audio-capture
+```powershell
+python scripts/benchmarks/write_benchmark.py --database astra --sensors 20 --rounds 50 --workers 16
+python scripts/benchmarks/read_benchmark.py  --database astra --iterations 30
+python scripts/benchmarks/benchmark_report.py     # -> results/benchmark_report.md
 ```
+`--database` est une étiquette que vous indiquez (astra ou local) : le script ne peut pas le deviner. Les rapports ne contiennent que des valeurs mesurées. Une mesure = 2 INSERT (une par table historique). Le « délai » `received_at - measured_at` est exact en simulation sur une seule machine ; avec plusieurs ordinateurs il dépend de la synchronisation des horloges.
 
-Chaque membre choisit un nom de branche correspondant à la fonctionnalité qu'il développe.
+## Vérifier les données dans Cassandra (CQL Console d'Astra)
 
-### Enregistrer ses modifications
-
-```bash
-git add .
+```sql
+SELECT sensor_id, hostname, last_seen, last_noise_level FROM sensors_by_id;
+SELECT * FROM noise_by_sensor_day WHERE sensor_id='sim-sensor-000' AND day='2026-11-23' LIMIT 10;
+SELECT * FROM noise_by_time_bucket WHERE day='2026-11-23' AND bucket_start='2026-11-23 12:40:00+0000' LIMIT 10;
 ```
+(Remplacez date et heure par celles du jour de la démo.)
 
-```bash
-git commit -m "Ajout de la fonctionnalité de capture audio"
-```
+## Visualisation
 
-### Envoyer sa branche sur GitHub
+Grafana n'a **pas** de connecteur Cassandra officiel natif : il faut un plugin tiers ou un intermédiaire, non testé ici. Solution intermédiaire fournie : `python scripts/export_csv.py --hours 6` → `results/measurements.csv` (Excel, ou source CSV/Infinity dans Grafana). Le `docker-compose.yml` existant n'est pas modifié.
 
-```bash
-git push -u origin feature/audio-capture
-```
+## Modélisation et compromis
 
-Ensuite, ouvrir une Pull Request sur GitHub pour proposer l'intégration des modifications.
+- `sensors_by_id` : registre des capteurs.
+- `noise_by_sensor_day` (partition capteur+jour) : historique d'un capteur ; ≤ 86 400 lignes/jour à 1 mesure/s.
+- `noise_by_time_bucket` (partition jour+tranche de 10 min) : vue globale ; ~600 lignes par capteur et par tranche à 1 mesure/s.
+- Les mesures sont dupliquées (dénormalisation) : écriture plus coûteuse, lectures par clé de partition, sans `ALLOW FILTERING`.
+- **Les deux écritures ne sont pas atomiques.** Chaque INSERT échoué est retenté une fois ; sinon `PartialWriteError` indique la table en défaut et contient la mesure. L'INSERT est idempotent : rappeler `save_measurement` avec cette mesure répare l'incohérence.
 
-Les modifications seront examinées avant leur fusion dans la branche principale.
+## Niveau sonore : à expliquer
 
-## 8. Fonctionnalités prévues
+`noise_level` = `20·log10(RMS)` en **dBFS** (0 = pleine échelle numérique, silence ≈ -100). C'est un niveau **relatif**, dépendant du micro et des réglages Windows. Ce n'est pas du dB SPL (il faudrait un étalonnage avec un sonomètre).
 
-Le développement est organisé autour des fonctionnalités suivantes :
+## Limites
 
-1. Collecte de mesures sonores à partir des microphones.
-2. Identification automatique des ordinateurs capteurs.
-3. Simulation de capteurs virtuels.
-4. Enregistrement des mesures dans Cassandra.
-5. Consultation de l'historique des mesures.
-6. Benchmark des performances d'écriture.
-7. Benchmark des performances de lecture.
-8. Visualisation des données avec Grafana.
-
-## 9. Mesures et précision
-
-Les mesures issues des microphones sont des indicateurs numériques du signal sonore, notamment le niveau RMS.
-
-Elles permettent de comparer les variations du niveau sonore, mais ne constituent pas des mesures certifiées en décibels SPL sans microphone étalonné et procédure de calibration adaptée.
-
-## 10. Orientation Big Data
-
-Le projet permet d'étudier plusieurs aspects importants du Big Data :
-
-- **Volume :** génération et stockage d'un grand nombre de mesures.
-- **Vélocité :** réception continue de données provenant de plusieurs capteurs.
-- **Distribution :** utilisation d'Apache Cassandra pour le stockage distribué.
-- **Performance :** évaluation des débits d'écriture et de lecture.
-- **Scalabilité :** étude de la capacité du système à supporter une augmentation du nombre de capteurs.
-
-## 11. Équipe du projet
-
-Projet académique réalisé dans le cadre de la formation en Génie Logiciel et Systèmes d'Information (GLSI).
-
-**Établissement :** IAI-Togo.
-
-## 12. Licence
-
-Projet développé à des fins pédagogiques et académiques.
+Pas d'étalonnage acoustique ; données simulées dans la même base que les réelles (identifiables par le préfixe `sim-` et l'IP 198.18.x.x) ; horloges non synchronisées entre PC ; lecture « dernières mesures » limitée à une fenêtre de temps (6 h) pour éviter tout filtrage ; Grafana non intégré.
