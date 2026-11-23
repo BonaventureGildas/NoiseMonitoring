@@ -1,0 +1,19 @@
+# Grafana seul, prêt pour la démo. N'altère pas docker-compose.yml (Cassandra locale).
+# Démarrer : docker compose -f docker-compose.grafana.yml up -d   -> http://localhost:3001
+services:
+  grafana:
+    image: grafana/grafana:latest
+    container_name: noise-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      GF_INSTALL_PLUGINS: yesoreyeram-infinity-datasource
+      # Démo locale uniquement : accès sans mot de passe.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
