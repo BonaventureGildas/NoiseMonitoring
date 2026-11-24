@@ -1,9 +1,11 @@
-
 """Repository HTTP : transmet les mesures à l'API NoiseMonitoring."""
 
 from __future__ import annotations
 
+import http.client
 import json
+import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from urllib.error import HTTPError, URLError
@@ -12,6 +14,24 @@ from uuid import UUID
 
 from src.domain.entities.noise_measurement import NoiseMeasurement, SensorInfo
 from src.domain.interfaces.noise_repository import NoiseRepository, RepositoryError
+
+USER_AGENT = "NoiseMonitoring-client"
+
+
+class ApiHttpError(RepositoryError):
+    """Le serveur a répondu par une erreur HTTP."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class ApiAuthError(ApiHttpError):
+    """Clé API refusée (HTTP 401/403) : inutile de réessayer avec la même clé."""
+
+
+class ApiUnreachableError(RepositoryError):
+    """Serveur injoignable : Internet coupé, DNS, délai dépassé, serveur en veille."""
 
 
 class HttpNoiseRepository(NoiseRepository):
@@ -22,11 +42,47 @@ class HttpNoiseRepository(NoiseRepository):
         api_url: str,
         api_key: str,
         timeout: float = 15.0,
+        poll_interval_s: float = 3.0,
     ) -> None:
         self._api_url = api_url.rstrip("/")
         self._api_key = api_key
         self._timeout = timeout
+        self._poll_interval_s = poll_interval_s
 
+    # ---- disponibilité du serveur ------------------------------------------
+    def check_health(self, timeout: float = 15.0) -> bool:
+        """True si GET /health répond 200. Ne lève jamais d'exception."""
+        request = Request(
+            f"{self._api_url}/health",
+            headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+        )
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                return response.status == 200
+        except (HTTPError, URLError, TimeoutError, OSError, http.client.HTTPException):
+            return False
+
+    def wait_until_ready(
+        self,
+        max_wait_s: float = 120.0,
+        on_wait: Callable[[int], None] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> bool:
+        """Attend que le serveur réponde (un serveur Render gratuit peut dormir ~1 minute)."""
+        deadline = clock() + max_wait_s
+        attempt = 0
+        while True:
+            if self.check_health():
+                return True
+            attempt += 1
+            if clock() >= deadline:
+                return False
+            if on_wait:
+                on_wait(attempt)
+            sleep(self._poll_interval_s)
+
+    # ---- contrat NoiseRepository -------------------------------------------
     def save_sensor(self, sensor: SensorInfo) -> None:
         # L'API enregistrera les informations du capteur
         # lors de la réception de sa première mesure.
@@ -66,6 +122,7 @@ class HttpNoiseRepository(NoiseRepository):
             headers={
                 "Content-Type": "application/json",
                 "Accept": "application/json",
+                "User-Agent": USER_AGENT,
                 "x-api-key": self._api_key,
             },
             method="POST",
@@ -82,12 +139,16 @@ class HttpNoiseRepository(NoiseRepository):
             )
 
         except HTTPError as exc:
-            raise RepositoryError(
-                f"Erreur HTTP {exc.code} lors de l'envoi de la mesure."
+            if exc.code in (401, 403):
+                raise ApiAuthError(
+                    f"Clé d'accès refusée par le serveur (HTTP {exc.code}).", exc.code
+                ) from exc
+            raise ApiHttpError(
+                f"Erreur HTTP {exc.code} lors de l'envoi de la mesure{_detail(exc)}.", exc.code
             ) from exc
 
-        except (URLError, TimeoutError, OSError) as exc:
-            raise RepositoryError(
+        except (URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+            raise ApiUnreachableError(
                 f"API NoiseMonitoring inaccessible : {exc}"
             ) from exc
 
@@ -123,3 +184,12 @@ class HttpNoiseRepository(NoiseRepository):
         self, limit: int = 20, lookback: timedelta = timedelta(hours=6)
     ) -> list[NoiseMeasurement]:
         raise NotImplementedError("Lecture réservée au serveur.")
+
+
+def _detail(exc: HTTPError) -> str:
+    """Début du message d'erreur du serveur (sans jamais inclure d'en-têtes ni de clé)."""
+    try:
+        text = exc.read().decode("utf-8", errors="replace").strip()
+    except Exception:
+        return ""
+    return f" : {text[:200]}" if text else ""

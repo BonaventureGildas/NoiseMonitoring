@@ -13,4 +13,11 @@ Thumbs.db
 
 # Astra DB - fichiers sensibles
 config/*.zip
+
+# Client Windows
+dist/
+build/
+.venv-build/
+*.spec
 config/*.b64
+
