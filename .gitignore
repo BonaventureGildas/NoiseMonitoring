@@ -13,4 +13,4 @@ Thumbs.db
 
 # Astra DB - fichiers sensibles
 config/*.zip
-
+config/*.b64
