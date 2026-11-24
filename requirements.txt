@@ -3,3 +3,5 @@ sounddevice
 numpy
 python-dotenv
 pytest
+fastapi
+uvicorn[standard]

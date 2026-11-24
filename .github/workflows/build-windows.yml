@@ -30,7 +30,7 @@ jobs:
 
       - name: Build standalone executable
         run: |
-          pyinstaller --noconfirm --clean --onefile --console --name NoiseMonitoring --collect-all sounddevice scripts/run_collection.py
+          pyinstaller --noconfirm --clean --onefile --console --name NoiseMonitoring --paths . --collect-all src --collect-all sounddevice scripts/run_collection.py
 
       - name: Upload executable artifact
         uses: actions/upload-artifact@v4
