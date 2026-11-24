@@ -21,21 +21,38 @@ python --version                      # 3.11.x
 pip install -r requirements.txt
 ```
 
-## Configuration
+## Configuration développeur
 
-- `.env` : token Astra DB (jamais commité), et optionnellement `SENSOR_ID=salle-101` pour fixer l'identifiant du capteur (ne doit pas commencer par `sim-`).
-- `config/secure-connect-noise-monitoring.zip` : Secure Connect Bundle (jamais commité).
-- Vérifier : `git check-ignore -v .env config/secure-connect-noise-monitoring.zip` doit afficher deux règles de `.gitignore`.
-- Base : `noise-monitoring`, keyspace `noise_monitoring`, AWS us-east-2.
+- `.env` : token Astra DB uniquement pour les composants serveur/outils locaux qui accèdent directement à Astra DB. Ne jamais le distribuer.
+- `config/secure-connect-noise-monitoring.zip` : Secure Connect Bundle, serveur uniquement, jamais commité ni distribué.
+- Pour lancer l'API localement, définir `NOISE_API_KEY` côté serveur et `NOISE_API_URL=http://127.0.0.1:8000` + la clé de test côté client.
+- En production, l'API est déployée sur Render : `https://noise-monitoring-api-vdan.onrender.com`.
+- Sur Render, `NOISE_API_KEYS` contient les clés individuelles autorisées, séparées par des virgules. Une clé retirée de cette variable est immédiatement révoquée après redémarrage/rechargement du service. `NOISE_API_KEY` reste accepté pour compatibilité avec la configuration historique.
+- Ne jamais mettre une clé API, le token Astra DB ou le Secure Connect Bundle dans Git, dans le code de l'exécutable ou dans un fichier distribué.
+- Vérifier : `git check-ignore -v .env config/secure-connect-noise-monitoring.zip`.
 
-## Utilisation
+## Exécutable Windows (étudiants)
+
+Le dépôt contient un workflow GitHub Actions : `.github/workflows/build-windows.yml`.
+
+1. Ouvrir l'onglet **Actions** du dépôt et lancer **Build Windows executable** avec **Run workflow** sur la branche `presentation-api`.
+2. Une fois le workflow terminé, télécharger l'artefact **NoiseMonitoring-Windows** contenant `NoiseMonitoring.exe`.
+3. L'étudiant lance `NoiseMonitoring.exe` dans PowerShell ou par double-clic. Le programme utilise par défaut l'API Render et demande une clé individuelle (saisie masquée).
+4. Communiquer à chaque étudiant sa propre clé d'accès. L'administrateur ajoute les clés autorisées dans `NOISE_API_KEYS` sur Render. Ne pas distribuer une clé partagée entre toute la classe.
+5. Pour publier une Release téléchargeable : créer et pousser un tag versionné, par exemple `git tag v1.0.0` puis `git push origin v1.0.0`. Le workflow construit l'EXE et l'attache automatiquement à la GitHub Release.
+
+L'exécutable est compilé sur Windows avec Python 3.11 et PyInstaller ; Python et les dépendances ne sont donc pas à installer sur les postes étudiants. Le microphone doit être accessible dans les paramètres de confidentialité Windows. Le premier démarrage peut être ralenti par le démarrage à froid de Render.
+
+**Sécurité :** une clé saisie par l'utilisateur n'est pas intégrée en clair dans le binaire, mais reste une information que son détenteur peut récupérer et partager. Les clés individuelles et révocables limitent l'impact d'une fuite ; ce mécanisme n'est pas un système d'identité forte. Pour un déploiement à grande échelle, prévoir un enrôlement des appareils avec jetons courts renouvelables.
+
+## Utilisation développeur
 
 ```powershell
 python scripts/setup_schema.py                 # dry-run : affiche CREATE/ALTER nécessaires, ne modifie rien
 python scripts/setup_schema.py --apply         # exécute (jamais de DROP)
-python main.py                                 # menu interactif
+python main.py                                 # menu interactif local avec Cassandra
 python scripts/run_collection.py --list-devices
-python scripts/run_collection.py --duration 60 # micro réel
+python scripts/run_collection.py --duration 60 # micro réel via API HTTP
 python scripts/run_simulation.py --sensors 20 --rounds 30 --workers 8
 ```
 
