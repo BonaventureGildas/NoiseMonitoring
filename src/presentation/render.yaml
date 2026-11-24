@@ -1,0 +1,18 @@
+
+services:
+  - type: web
+    name: noise-monitoring-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn src.presentation.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: NOISE_API_KEY
+        sync: false
+      - key: ASTRA_DB_APPLICATION_TOKEN
+        sync: false
+      - key: ASTRA_DB_SECURE_CONNECT_BUNDLE
+        value: config/secure-connect-noise-monitoring.zip
+      - key: CASSANDRA_KEYSPACE
+        value: noise_monitoring
