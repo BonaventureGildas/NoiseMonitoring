@@ -1,6 +1,6 @@
-
-"""Collecte avec le micro réel.  python scripts/run_collection.py --duration 60"""
+"""Collecte avec le micro réel. Compatible avec l'exécutable Windows NoiseMonitoring.exe."""
 import argparse
+import getpass
 import os
 import sys
 from pathlib import Path
@@ -20,19 +20,26 @@ from src.infrastructure.http_noise_repository import HttpNoiseRepository  # noqa
 from src.presentation.console.menu import format_measurement  # noqa: E402
 
 
+DEFAULT_API_URL = "https://noise-monitoring-api-vdan.onrender.com"
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--duration", type=float, default=30, help="durée en secondes")
     p.add_argument("--sample-rate", type=int, default=None, help="défaut : fréquence native du micro")
     p.add_argument("--window-ms", type=int, default=1000)
-    p.add_argument("--device", default=None, help="numéro du micro (peut changer si le Bluetooth se connecte)")
-    p.add_argument("--device-name", default=None, help="partie du nom du micro, ex. AMDAfdInstall (recommandé)")
+    p.add_argument("--device", default=None, help="numéro du micro")
+    p.add_argument("--device-name", default=None, help="partie du nom du micro")
     p.add_argument("--list-devices", action="store_true")
     a = p.parse_args()
 
     if a.list_devices:
-        print("\n".join(list_input_devices()))
-        return 0
+        try:
+            print("\n".join(list_input_devices()))
+            return 0
+        except MicrophoneError as exc:
+            print(f"Erreur micro : {exc}")
+            return 1
 
     try:
         device = int(a.device) if a.device and a.device.isdigit() else a.device
@@ -40,16 +47,20 @@ def main() -> int:
         if a.device_name:
             device = find_input_device(a.device_name)
             if device is None:
-                print(f"Aucun micro dont le nom contient {a.device_name!r}. Voir --list-devices.")
+                print(f"Aucun micro dont le nom contient {a.device_name!r}.")
                 return 1
 
         sample_rate = a.sample_rate or device_default_rate(device)
+        api_url = os.getenv("NOISE_API_URL", DEFAULT_API_URL).strip().rstrip("/")
+        api_key = os.getenv("NOISE_API_KEY", "").strip()
 
-        api_url = os.getenv("NOISE_API_URL")
-        api_key = os.getenv("NOISE_API_KEY")
+        if not api_key:
+            print("Une clé d'accès individuelle NoiseMonitoring est nécessaire.")
+            api_key = getpass.getpass("Clé API (saisie masquée) : ").strip()
 
-        if not api_url or not api_key:
-            raise RuntimeError("NOISE_API_URL ou NOISE_API_KEY manquante dans le fichier .env.")
+        if not api_key:
+            print("Aucune clé API fournie. Collecte annulée.")
+            return 1
 
         repo = HttpNoiseRepository(api_url, api_key)
         sensor = build_local_sensor_info()
@@ -59,6 +70,8 @@ def main() -> int:
             f"{a.duration:.0f}s — micro={device if device is not None else 'par défaut'} "
             f"@ {sample_rate} Hz"
         )
+        print(f"API distante : {api_url}")
+        print("Démarrage de la collecte. Appuyez sur Ctrl+C pour arrêter.")
 
         service = NoiseCollectionService(
             repo,
@@ -70,19 +83,21 @@ def main() -> int:
 
         n = CollectNoise(service).execute(
             duration_s=a.duration,
-            on_measurement=lambda m: print(format_measurement(m))
+            on_measurement=lambda m: print(format_measurement(m)),
+            on_error=lambda exc: print(f"Envoi impossible, nouvelle tentative : {exc}")
         )
 
     except KeyboardInterrupt:
-        print("Arrêt demandé.")
+        print("\nArrêt demandé.")
         n = 0
 
     except MicrophoneError as exc:
-        print(f"\nErreur micro : {exc}\nRelancez python scripts/test_microphones.py pour retrouver le bon micro.")
+        print(f"\nErreur micro : {exc}")
+        print("Vérifiez Paramètres Windows > Confidentialité et sécurité > Microphone.")
         return 1
 
     except RuntimeError as exc:
-        print(f"\nErreur de configuration : {exc}")
+        print(f"\nErreur : {exc}")
         return 1
 
     print(f"{n} mesures enregistrées.")

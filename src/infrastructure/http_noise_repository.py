@@ -139,12 +139,19 @@ class HttpNoiseRepository(NoiseRepository):
             )
 
         except HTTPError as exc:
+<<<<<<< HEAD
             if exc.code in (401, 403):
                 raise ApiAuthError(
                     f"Clé d'accès refusée par le serveur (HTTP {exc.code}).", exc.code
                 ) from exc
             raise ApiHttpError(
                 f"Erreur HTTP {exc.code} lors de l'envoi de la mesure{_detail(exc)}.", exc.code
+=======
+            error_body = exc.read().decode("utf-8", errors="replace").strip()
+            detail = f" Détail : {error_body[:1000]}" if error_body else ""
+            raise RepositoryError(
+                f"Erreur HTTP {exc.code} lors de l'envoi de la mesure.{detail}"
+>>>>>>> 5916eddea87c67a399ccc464159543c4d81c46ee
             ) from exc
 
         except (URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
