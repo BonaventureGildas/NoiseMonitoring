@@ -82,8 +82,10 @@ class HttpNoiseRepository(NoiseRepository):
             )
 
         except HTTPError as exc:
+            error_body = exc.read().decode("utf-8", errors="replace").strip()
+            detail = f" Détail : {error_body[:1000]}" if error_body else ""
             raise RepositoryError(
-                f"Erreur HTTP {exc.code} lors de l'envoi de la mesure."
+                f"Erreur HTTP {exc.code} lors de l'envoi de la mesure.{detail}"
             ) from exc
 
         except (URLError, TimeoutError, OSError) as exc:
