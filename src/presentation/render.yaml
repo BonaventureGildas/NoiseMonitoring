@@ -9,7 +9,7 @@ services:
     healthCheckPath: /health
     envVars:
       - key: NOISE_API_KEY
-        sync: false
+        sync: false 
       - key: ASTRA_DB_APPLICATION_TOKEN
         sync: false
       - key: ASTRA_DB_SECURE_CONNECT_BUNDLE

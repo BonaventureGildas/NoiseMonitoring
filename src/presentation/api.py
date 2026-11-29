@@ -45,15 +45,8 @@ async def lifespan(app: FastAPI):
     global insert_sensor_day, insert_time_bucket
     global insert_sensor_if_absent, update_sensor_activity
 
-<<<<<<< HEAD
-    
-
-    if not configured_api_keys():
-        raise RuntimeError("NOISE_API_KEYS (ou NOISE_API_KEY) manquante dans la configuration.")
-=======
     if not configured_api_keys():
         raise RuntimeError("Aucune clé API configurée (NOISE_API_KEYS ou NOISE_API_KEY).")
->>>>>>> 5916eddea87c67a399ccc464159543c4d81c46ee
 
     session = cassandra_connection.connect()
 
@@ -113,34 +106,13 @@ class NoiseMeasurementInput(BaseModel):
 
 
 def verify_api_key(x_api_key: str = Header(default="")):
-<<<<<<< HEAD
     received = x_api_key.encode("utf-8")
     valid = False
-    for key in configured_api_keys():  # pas de sortie anticipée
+    for key in configured_api_keys():  # pas de sortie anticipee : meme duree pour toutes les cles
         if hmac.compare_digest(received, key.encode("utf-8")):
             valid = True
     if not valid:
         raise HTTPException(status_code=401, detail="Clé d'accès invalide.")
-    received = x_api_key.encode("utf-8")
-    valid = False
-    for key in configured_api_keys():          # pas de sortie anticipée : même durée pour toutes les clés
-        if hmac.compare_digest(received, key.encode("utf-8")):
-            valid = True
-    if not valid:
-        raise HTTPException(status_code=401, detail="Clé d'accès invalide.")
-    expected = os.getenv("NOISE_API_KEY", "")
-=======
-    expected_keys = configured_api_keys()
-    valid = any(hmac.compare_digest(x_api_key, key) for key in expected_keys)
->>>>>>> 5916eddea87c67a399ccc464159543c4d81c46ee
-
-    if not expected_keys or not valid:
-        raise HTTPException(status_code=401, detail="Clé d'accès invalide.")
-
-def configured_api_keys() -> list[str]:
-    """Clés acceptées : NOISE_API_KEYS (séparées par virgule, point-virgule ou espace) + NOISE_API_KEY."""
-    raw = os.getenv("NOISE_API_KEYS", "") + "," + os.getenv("NOISE_API_KEY", "")
-    return [k for k in re.split(r"[,;\s]+", raw) if k]
 
 
 @app.get("/health")
