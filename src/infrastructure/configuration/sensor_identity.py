@@ -1,7 +1,7 @@
 """Identification automatique de l'ordinateur capteur.
 
 sensor_id stable entre les exécutions : SENSOR_ID du .env s'il existe, sinon
-"<hostname>-<hash8>" dérivé (uuid5) du hostname et de l'adresse MAC.
+"<hostname>-<hash8>" dérivé (uuid5) du hostname et de l'identifiant stable du PC (MachineGuid Windows).
 """
 from __future__ import annotations
 
@@ -12,6 +12,27 @@ import uuid
 from collections.abc import Mapping
 
 from src.domain.entities.noise_measurement import SIMULATED_PREFIX, SensorInfo
+
+
+def machine_id() -> str:
+    """Identifiant stable du PC : MachineGuid de Windows ; à défaut l'adresse MAC.
+
+    L'adresse MAC seule n'est pas fiable : uuid.getnode() peut changer d'une exécution à l'autre
+    quand le PC a plusieurs cartes réseau (Wi-Fi, VPN, Docker, Bluetooth...).
+    """
+    try:
+        import winreg  # Windows uniquement
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+            winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0),
+        ) as key:
+            value, _ = winreg.QueryValueEx(key, "MachineGuid")
+            if value:
+                return str(value).strip().lower()
+    except (ImportError, OSError):
+        pass
+    return f"{uuid.getnode():012x}"
 
 
 def detect_ip_address() -> str:
@@ -33,7 +54,7 @@ def build_local_sensor_info(env: Mapping[str, str] | None = None) -> SensorInfo:
             raise ValueError(f"SENSOR_ID ne peut pas commencer par '{SIMULATED_PREFIX}' (réservé à la simulation).")
         sensor_id = override
     else:
-        digest = uuid.uuid5(uuid.NAMESPACE_DNS, f"{hostname}-{uuid.getnode():012x}").hex[:8]
+        digest = uuid.uuid5(uuid.NAMESPACE_DNS, f"{hostname}-{machine_id()}").hex[:8]
         sensor_id = f"{hostname}-{digest}"
     return SensorInfo(
         sensor_id=sensor_id,

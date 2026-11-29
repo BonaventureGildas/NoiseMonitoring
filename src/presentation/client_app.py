@@ -6,7 +6,6 @@ aucun identifiant Astra DB, aucun Secure Connect Bundle et aucun driver Cassandr
 from __future__ import annotations
 
 import argparse
-import getpass
 import sys
 import threading
 from collections.abc import Callable, Sequence
@@ -28,6 +27,8 @@ from src.infrastructure.http_noise_repository import (
 
 CLIENT_VERSION = "1.0.0"
 MIN_USEFUL_DBFS = -90.0  # en dessous : micro muet ou mauvais périphérique
+PROBE_TIMEOUT_S = 6.0  # un micro qui ne répond pas dans ce délai est écarté (pilote bloqué)
+SKIP_MARKERS = ("hands-free", "bthhfenum")  # casques Bluetooth mains libres : peuvent bloquer ou dégrader le casque
 NON_INTERACTIVE_FLAGS = ("--version", "--selftest", "--list-devices", "--no-pause")
 
 
@@ -63,17 +64,46 @@ def parse_device_line(line: str) -> tuple[int, str]:
 
 
 # ---- choix du micro --------------------------------------------------------
+def _call_with_timeout(fn: Callable[[], object], timeout_s: float) -> object:
+    """Exécute fn dans un thread ; si le pilote ne répond pas à temps, on abandonne ce micro."""
+    box: dict[str, object] = {}
+
+    def target() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # relancée dans le thread appelant
+            box["error"] = exc
+
+    worker = threading.Thread(target=target, daemon=True)
+    worker.start()
+    worker.join(timeout_s)
+    if worker.is_alive():
+        raise MicrophoneError("ne répond pas")
+    if "error" in box:
+        raise box["error"]  # type: ignore[misc]
+    return box["value"]
+
+
+def is_skipped(name: str) -> bool:
+    lowered = name.lower()
+    return any(marker in lowered for marker in SKIP_MARKERS)
+
+
 def probe_devices(
     devices: Sequence[tuple[int, str]],
     capture: Callable[[int | None, int, int], np.ndarray],
     rate_of: Callable[[int | None], int],
     window_ms: int = 1000,
+    timeout_s: float = PROBE_TIMEOUT_S,
 ) -> list[Probe]:
     probes: list[Probe] = []
     for index, name in devices:
+        if is_skipped(name):
+            probes.append(Probe(index, name, None, "ignoré (Bluetooth mains libres)"))
+            continue
         try:
-            level = analyze(capture(index, rate_of(index), window_ms)).noise_level
-            probes.append(Probe(index, name, level))
+            samples = _call_with_timeout(lambda i=index: capture(i, rate_of(i), window_ms), timeout_s)
+            probes.append(Probe(index, name, analyze(samples).noise_level))
         except (MicrophoneError, InvalidAudioError, ValueError) as exc:
             probes.append(Probe(index, name, None, (str(exc).splitlines() or [""])[0][:60]))
     return probes
@@ -99,6 +129,7 @@ def choose_microphone(
         say("Aucun micro ne capte de son (tous silencieux ou inutilisables).")
         say("Vérifiez Paramètres Windows > Confidentialité > Microphone, que votre micro n'est pas coupé,")
         say("et faites du bruit pendant le test. Puis relancez avec --select-mic.")
+        say("Casque Bluetooth ? Les micros 'mains libres' sont ignorés : utilisez --mic NOM (voir --list-devices).")
         return None
     say("Micros qui captent du signal :")
     for number, probe in enumerate(usable, 1):
@@ -155,6 +186,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="NoiseMonitoring", description="Capteur sonore NoiseMonitoring (client).")
     parser.add_argument("--reset", action="store_true", help="oublier la clé et le micro enregistrés")
     parser.add_argument("--select-mic", action="store_true", help="choisir à nouveau le micro")
+    parser.add_argument("--mic", default=None, metavar="NOM", help="utiliser ce micro (partie du nom), sans test")
     parser.add_argument("--list-devices", action="store_true", help="lister les micros et quitter")
     parser.add_argument("--api-url", default=None, help="adresse de l'API (défaut : serveur de l'équipe)")
     parser.add_argument("--sensor-name", default=None, help="nom du capteur (défaut : identifiant automatique)")
@@ -196,11 +228,8 @@ def main(
     say: Callable[[str], None] = print,
     services: Services | None = None,
     config_path: Path | str | None = None,
-    ask_secret: Callable[[str], str] | None = None,
 ) -> int:
     args = parse_args(argv)
-    if ask_secret is None:  # saisie de la clé masquée en usage réel ; les tests injectent ask
-        ask_secret = getpass.getpass if ask is input else ask
     if args.version:
         say(f"NoiseMonitoring client {CLIENT_VERSION}")
         return 0
@@ -208,7 +237,7 @@ def main(
         return selftest(say)
     services = services or Services.real()
     try:
-        return _run(args, ask, say, services, config_path, ask_secret)
+        return _run(args, ask, say, services, config_path)
     except MicrophoneError as exc:
         say(f"\nProblème de micro : {exc}")
         say("Fermez les applications qui utilisent le micro, puis relancez avec --select-mic.")
@@ -225,7 +254,7 @@ def _ask(ask: Callable[[str], str], prompt: str) -> str:
         return ""
 
 
-def _run(args, ask, say, services: Services, config_path, ask_secret=None) -> int:
+def _run(args, ask, say, services: Services, config_path) -> int:
     if args.list_devices:
         for index, name in services.list_devices():
             say(f"{index}: {name}")
@@ -253,7 +282,7 @@ def _run(args, ask, say, services: Services, config_path, ask_secret=None) -> in
 
     # 1/3 clé d'accès (saisie une seule fois, mémorisée dans le dossier de l'utilisateur)
     if not effective.api_key:
-        key = _ask(ask_secret or ask, "1/3 Clé d'accès (donnée par l'équipe, la saisie reste invisible) : ").strip()
+        key = _ask(ask, "1/3 Clé d'accès (donnée par l'équipe) : ").strip()
         if not key:
             say("Aucune clé saisie : impossible d'envoyer des mesures.")
             return 1
@@ -264,10 +293,21 @@ def _run(args, ask, say, services: Services, config_path, ask_secret=None) -> in
     # 2/3 micro
     devices = services.list_devices()
     device: int | None = None
-    if effective.device_name and not args.select_mic:
+    if effective.device_name and not args.select_mic and not args.mic:
         device = resolve_device(effective.device_name, devices, services.capture, services.default_rate)
         if device is None:
             say(f"Le micro enregistré ({effective.device_name}) est introuvable : nouveau choix.")
+    if args.mic:
+        device = resolve_device(args.mic, [d for d in devices if not is_skipped(d[1])] or devices,
+                                services.capture, services.default_rate)
+        if device is None:
+            say(f"Aucun micro ne contient « {args.mic} ». Voir --list-devices.")
+            return 1
+        label = next(name for index, name in devices if index == device)
+        stored = replace(stored, device_name=label)
+        save_config(stored, config_path)
+        effective = replace(effective, device_name=label)
+        say(f"Micro retenu : {label}")
     if device is None:
         _ask(ask, "2/3 Test des micros : appuyez sur Entrée, puis parlez ou tapez dans vos mains pendant ~15 s... ")
         chosen = choose_microphone(

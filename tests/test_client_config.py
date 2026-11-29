@@ -51,3 +51,19 @@ def test_env_overrides_file():
     out = with_env_overrides(base, {"NOISE_API_URL": "http://127.0.0.1:8000", "NOISE_API_KEY": "env"})
     assert out.api_url == "http://127.0.0.1:8000" and out.api_key == "env"
     assert with_env_overrides(base, {}) == base
+
+
+def test_sensor_id_is_stable_and_uses_machine_id(monkeypatch):
+    from src.infrastructure.configuration import sensor_identity as si
+
+    monkeypatch.setattr(si, "machine_id", lambda: "guid-a")
+    first = si.build_local_sensor_info({}).sensor_id
+    assert first == si.build_local_sensor_info({}).sensor_id
+    monkeypatch.setattr(si, "machine_id", lambda: "guid-b")
+    assert si.build_local_sensor_info({}).sensor_id != first
+
+
+def test_machine_id_never_raises():
+    from src.infrastructure.configuration.sensor_identity import machine_id
+
+    assert machine_id()

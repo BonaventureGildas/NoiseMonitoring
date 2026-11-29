@@ -181,3 +181,48 @@ def test_client_does_not_import_cassandra_or_astra_settings():
     out = subprocess.run([sys.executable, "-c", code, str(ROOT)], cwd=ROOT, capture_output=True, text=True,
                          check=True).stdout.strip()
     assert out == "[]"
+
+
+def test_probe_skips_bluetooth_hands_free():
+    called = []
+
+    def capture(device, rate, ms):
+        called.append(device)
+        return loud(device, rate, ms)
+
+    devices = [(1, "Microphone Array"), (28, "Casque (@System32\\drivers\\bthhfenum.sys,#2;%1 Hands-Free%0)")]
+    probes = app.probe_devices(devices, capture, lambda d: 16000)
+    assert called == [1] and probes[1].level_dbfs is None and "Bluetooth" in probes[1].error
+
+
+def test_probe_gives_up_on_a_device_that_hangs():
+    import threading
+    release = threading.Event()
+
+    def capture(device, rate, ms):
+        if device == 1:
+            release.wait(5)  # pilote bloqué
+        return loud(device, rate, ms)
+
+    started = time.monotonic()
+    probes = app.probe_devices([(1, "Bloque"), (2, "Normal")], capture, lambda d: 16000, timeout_s=0.2)
+    release.set()
+    assert time.monotonic() - started < 2
+    assert probes[0].level_dbfs is None and probes[1].level_dbfs is not None
+
+
+def test_mic_option_skips_the_test_and_saves_the_name(tmp_path):
+    cfg = tmp_path / "config.json"
+    with FakeApi() as api:
+        console = Console(["cle-test"])
+        code = run(["--api-url", api.url, "--mic", "AMDAfdInstall", "--max-measurements", "2"],
+                   console, make_services(api.url), cfg)
+    assert code == 0 and len(api.received) == 2
+    assert not any("Test des micros" in p for p in console.prompts)
+    assert "AMDAfdInstall" in load_config(cfg).device_name
+
+
+def test_mic_option_unknown_name(tmp_path):
+    console = Console(["cle-test"])
+    code = run(["--api-url", "http://127.0.0.1:1", "--mic", "Inexistant"], console, make_services("x"), tmp_path / "c.json")
+    assert code == 1 and "Aucun micro" in console.text
