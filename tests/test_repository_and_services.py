@@ -126,7 +126,7 @@ def test_save_sensor_keeps_first_seen(session):
 # ---- schéma -----------------------------------------------------------
 def test_schema_file_matches_spec():
     tables = {t.name: t for t in load_schema()}
-    assert set(tables) == {"sensors_by_id", "noise_by_sensor_day", "noise_by_time_bucket"}
+    assert set(tables) == {"sensors_by_id", "noise_by_sensor_day", "noise_by_time_bucket", "voice_notes_by_sensor_day", "voice_audio_by_note"}
     for name in ("noise_by_sensor_day", "noise_by_time_bucket"):
         assert {"received_at", "sample_rate_hz", "window_duration_ms"} <= set(tables[name].columns)
     assert "ALLOW FILTERING" not in open(__import__("src.infrastructure.database.schema_manager", fromlist=["x"]).SCHEMA_FILE).read().upper().replace("ALLOW FILTERING.", "")
@@ -149,7 +149,7 @@ def test_schema_plan_creates_missing_and_alters_columns():
                                         "hostname", "ip_address"]}
     s = S(["noise_by_sensor_day"], old_cols)
     plan = plan_statements(s, "noise_monitoring")
-    assert sum(p.startswith("CREATE TABLE") for p in plan) == 2
+    assert sum(p.startswith("CREATE TABLE") for p in plan) == 4
     assert "ALTER TABLE noise_by_sensor_day ADD received_at timestamp;" in plan
     assert "ALTER TABLE noise_by_sensor_day ADD sample_rate_hz int;" in plan
     assert not any("DROP" in p.upper() for p in plan)
