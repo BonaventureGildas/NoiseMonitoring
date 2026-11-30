@@ -32,7 +32,7 @@ from src.infrastructure.http_noise_repository import (
     ApiAuthError, ApiHttpError, ApiUnreachableError, HttpNoiseRepository)
 from src.infrastructure.http_voice_note_repository import HttpVoiceNoteRepository
 
-CLIENT_VERSION = "1.0.0"
+CLIENT_VERSION = "1.1.0"
 MIN_USEFUL_DBFS = -90.0  # en dessous : micro muet ou mauvais périphérique
 PROBE_TIMEOUT_S = 6.0  # un micro qui ne répond pas dans ce délai est écarté (pilote bloqué)
 SKIP_MARKERS = ("hands-free", "bthhfenum")  # casques Bluetooth mains libres : peuvent bloquer ou dégrader le casque
@@ -252,7 +252,8 @@ def _setup_voice(args, ask, say, services: Services, effective, sensor, device, 
     hub = services.make_audio_hub(device, sample_rate)
     voice_service = VoiceNoteService(
         services.make_voice_repository(effective.api_url, effective.api_key), transcriber, sensor,
-        sample_rate, on_note=on_note, on_error=on_voice_error, store_audio=bool(args.voice_audio))
+        sample_rate, on_note=on_note, on_error=on_voice_error, store_audio=bool(args.voice_audio),
+        on_debug=(lambda m: say(f"  [voix-debug] {m}")) if args.voice_debug else None)
     source = hub.subscribe()
     hub.start()
     thread = threading.Thread(target=voice_service.run, args=(source, stop), daemon=True)
@@ -271,6 +272,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                         help="transcrire la parole détectée EN TEXTE (local) et l'envoyer (désactivé par défaut)")
     parser.add_argument("--voice-audio", action="store_true",
                         help="avec les notes vocales : envoyer aussi un court extrait AUDIO (12 s max, conservé 7 jours)")
+    parser.add_argument("--voice-debug", action="store_true",
+                        help="afficher la détection de parole et la transcription (diagnostic)")
     parser.add_argument("--mic", default=None, metavar="NOM", help="utiliser ce micro (partie du nom), sans test")
     parser.add_argument("--list-devices", action="store_true", help="lister les micros et quitter")
     parser.add_argument("--api-url", default=None, help="adresse de l'API (défaut : serveur de l'équipe)")
@@ -320,7 +323,7 @@ def main(
     config_path: Path | str | None = None,
 ) -> int:
     args = parse_args(argv)
-    if args.voice_audio:
+    if args.voice_audio or args.voice_debug:
         args.voice_notes = True
     if args.version:
         say(f"NoiseMonitoring client {CLIENT_VERSION}")
