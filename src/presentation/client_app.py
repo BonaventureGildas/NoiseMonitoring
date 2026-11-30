@@ -6,8 +6,11 @@ aucun identifiant Astra DB, aucun Secure Connect Bundle et aucun driver Cassandr
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import threading
+import unicodedata
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -16,14 +19,18 @@ import numpy as np
 
 from src.application.services.noise_collection_service import NoiseCollectionService
 from src.application.use_cases.collect_noise import CollectNoise
+from src.application.services.voice_note_service import VoiceNoteService
+from src.capture.audio_hub import AudioHub
 from src.capture.audio_processor import InvalidAudioError, analyze
+from src.capture.transcriber import VoiceUnavailable, VoskTranscriber, default_model_dir, ensure_model
 from src.capture.microphone import MicrophoneError, capture_window, device_default_rate, list_input_devices
 from src.domain.entities.noise_measurement import NoiseMeasurement
 from src.infrastructure.client_config import (
     ClientConfig, default_config_path, load_config, normalize_api_url, save_config, with_env_overrides)
-from src.infrastructure.configuration.sensor_identity import build_local_sensor_info
+from src.infrastructure.configuration.sensor_identity import build_local_sensor_info, machine_id
 from src.infrastructure.http_noise_repository import (
     ApiAuthError, ApiHttpError, ApiUnreachableError, HttpNoiseRepository)
+from src.infrastructure.http_voice_note_repository import HttpVoiceNoteRepository
 
 CLIENT_VERSION = "1.0.0"
 MIN_USEFUL_DBFS = -90.0  # en dessous : micro muet ou mauvais périphérique
@@ -39,6 +46,9 @@ class Services:
     capture: Callable[[int | None, int, int], np.ndarray]  # (device, sample_rate_hz, window_ms)
     default_rate: Callable[[int | None], int]
     make_repository: Callable[[str, str], HttpNoiseRepository]
+    make_audio_hub: Callable[[int | None, int], AudioHub] | None = None
+    make_transcriber: Callable[[Callable[[str], None]], object] | None = None
+    make_voice_repository: Callable[[str, str], HttpVoiceNoteRepository] | None = None
 
     @classmethod
     def real(cls) -> Services:
@@ -47,6 +57,9 @@ class Services:
             capture=lambda device, rate, ms: capture_window(rate, ms, device),
             default_rate=device_default_rate,
             make_repository=lambda url, key: HttpNoiseRepository(url, key),
+            make_audio_hub=lambda device, rate: AudioHub(device, rate),
+            make_transcriber=lambda say: VoskTranscriber(ensure_model(default_model_dir(), say)),
+            make_voice_repository=lambda url, key: HttpVoiceNoteRepository(url, key),
         )
 
 
@@ -181,11 +194,83 @@ def friendly_error(exc: Exception) -> str:
     return str(exc)
 
 
+def sensor_id_for(name: str) -> str | None:
+    """Identifiant lisible "<nom>-<4 caractères>" ; les 4 caractères viennent du PC (deux "Salle B" restent distincts)."""
+    clean = name.strip()
+    if clean.lower() in ("", "auto"):
+        return None
+    ascii_name = unicodedata.normalize("NFKD", clean).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", ascii_name).strip("-")[:40] or "pc"
+    digest = uuid.uuid5(uuid.NAMESPACE_DNS, f"{slug}-{machine_id()}").hex[:4]
+    return f"{slug}-{digest}"
+
+
+VOICE_CONSENT_AUDIO = (
+    "ATTENTION - notes vocales AVEC AUDIO : le micro détecte la parole autour de ce PC, la transcrit en texte\n"
+    "sur ce PC, et envoie le texte ET un court enregistrement de la voix (12 s maximum) au serveur de l'équipe.\n"
+    "Le texte est conservé 30 jours, l'enregistrement 7 jours. Les personnes présentes peuvent être concernées :\n"
+    "prévenez-les avant d'activer."
+)
+VOICE_CONSENT = (
+    "ATTENTION - notes vocales : le micro détecte la parole autour de ce PC, la transcrit en TEXTE sur ce PC,\n"
+    "et envoie ce texte (jamais le son) au serveur de l'équipe, où il est conservé 30 jours.\n"
+    "Les personnes présentes peuvent être concernées : prévenez-les avant d'activer."
+)
+
+
+def _setup_voice(args, ask, say, services: Services, effective, sensor, device, sample_rate, stop, state):
+    """Prépare les notes vocales. Retourne (hub, thread, service) ou None si elles restent désactivées."""
+    if not (services.make_audio_hub and services.make_transcriber and services.make_voice_repository):
+        say("Notes vocales non disponibles dans cette version.")
+        return None
+    say(VOICE_CONSENT_AUDIO if args.voice_audio else VOICE_CONSENT)
+    if _ask(ask, "Tapez OUI pour activer les notes vocales (Entrée = non) : ").strip().lower() not in ("oui", "o", "yes", "y"):
+        say("Notes vocales désactivées : seules les mesures de niveau sont envoyées.")
+        return None
+    try:
+        transcriber = services.make_transcriber(say)
+    except VoiceUnavailable as exc:
+        say(f"Notes vocales indisponibles : {exc}")
+        say("Les mesures de niveau continuent normalement.")
+        return None
+
+    def on_note(note) -> None:
+        state["voice_error"] = None
+        when = note.measured_at.astimezone()
+        suffix = "note + audio envoyés" if note.audio_wav else "note envoyée"
+        say(f"[voix] {when:%H:%M:%S}  \"{note.text}\"  ({suffix})")
+
+    def on_voice_error(exc: Exception) -> None:
+        message = friendly_error(exc)
+        if message != state["voice_error"]:
+            say(f"  ! note vocale : {message}")
+            state["voice_error"] = message
+        if isinstance(exc, ApiAuthError):
+            state["auth_failed"] = True
+            stop.set()
+
+    hub = services.make_audio_hub(device, sample_rate)
+    voice_service = VoiceNoteService(
+        services.make_voice_repository(effective.api_url, effective.api_key), transcriber, sensor,
+        sample_rate, on_note=on_note, on_error=on_voice_error, store_audio=bool(args.voice_audio))
+    source = hub.subscribe()
+    hub.start()
+    thread = threading.Thread(target=voice_service.run, args=(source, stop), daemon=True)
+    thread.start()
+    say("Notes vocales ACTIVES : texte + extrait audio. Ctrl+C pour arrêter." if args.voice_audio
+        else "Notes vocales ACTIVES : seul le texte est envoyé. Ctrl+C pour arrêter.")
+    return hub, thread, voice_service
+
+
 # ---- programme -------------------------------------------------------------
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="NoiseMonitoring", description="Capteur sonore NoiseMonitoring (client).")
-    parser.add_argument("--reset", action="store_true", help="oublier la clé et le micro enregistrés")
+    parser.add_argument("--reset", action="store_true", help="oublier la clé, le micro et le nom enregistrés")
     parser.add_argument("--select-mic", action="store_true", help="choisir à nouveau le micro")
+    parser.add_argument("--voice-notes", action="store_true",
+                        help="transcrire la parole détectée EN TEXTE (local) et l'envoyer (désactivé par défaut)")
+    parser.add_argument("--voice-audio", action="store_true",
+                        help="avec les notes vocales : envoyer aussi un court extrait AUDIO (12 s max, conservé 7 jours)")
     parser.add_argument("--mic", default=None, metavar="NOM", help="utiliser ce micro (partie du nom), sans test")
     parser.add_argument("--list-devices", action="store_true", help="lister les micros et quitter")
     parser.add_argument("--api-url", default=None, help="adresse de l'API (défaut : serveur de l'équipe)")
@@ -212,6 +297,11 @@ def selftest(say: Callable[[str], None]) -> int:
         say(f"Avertissement : sounddevice non initialisable sur cette machine ({exc}).")
         return 0
     try:
+        import vosk  # noqa: F401  (notes vocales : doit être présent dans l'exécutable)
+    except (ImportError, OSError) as exc:
+        say(f"ECHEC : moteur de reconnaissance vocale (vosk) absent de l'exécutable : {exc}")
+        return 2
+    try:
         inputs = sum(1 for d in sd.query_devices() if d.get("max_input_channels", 0) > 0)
     except Exception as exc:
         say(f"Avertissement : périphériques audio illisibles ici ({exc}).")
@@ -230,6 +320,8 @@ def main(
     config_path: Path | str | None = None,
 ) -> int:
     args = parse_args(argv)
+    if args.voice_audio:
+        args.voice_notes = True
     if args.version:
         say(f"NoiseMonitoring client {CLIENT_VERSION}")
         return 0
@@ -262,7 +354,7 @@ def _run(args, ask, say, services: Services, config_path) -> int:
 
     stored = load_config(config_path)
     if args.reset:
-        stored = replace(stored, api_key="", device_name="")
+        stored = replace(stored, api_key="", device_name="", sensor_name="")
     if args.api_url:
         try:
             stored = replace(stored, api_url=normalize_api_url(args.api_url))
@@ -288,6 +380,10 @@ def _run(args, ask, say, services: Services, config_path) -> int:
             return 1
         stored = replace(stored, api_key=key)
         effective = replace(effective, api_key=key)
+    if not effective.sensor_name:
+        name = _ask(ask, "Nom de ce PC dans Grafana (ex : Gildas, Salle B) [Entrée = nom automatique] : ").strip()
+        stored = replace(stored, sensor_name=name or "auto")
+        effective = replace(effective, sensor_name=stored.sensor_name)
     save_config(stored, config_path)
 
     # 2/3 micro
@@ -334,15 +430,21 @@ def _run(args, ask, say, services: Services, config_path) -> int:
         return 1
 
     try:
-        sensor = build_local_sensor_info({"SENSOR_ID": effective.sensor_name})
+        sensor = build_local_sensor_info({"SENSOR_ID": sensor_id_for(effective.sensor_name) or ""})
     except ValueError as exc:
         say(f"Nom de capteur invalide : {exc}")
         return 1
 
-    service = NoiseCollectionService(
-        repository, sensor, lambda rate, ms: services.capture(device, rate, ms), sample_rate, args.window_ms)
     stop = threading.Event()
-    state = {"sent": 0, "last_error": None, "auth_failed": False}
+    state = {"sent": 0, "last_error": None, "auth_failed": False, "voice_error": None}
+    voice = None
+    if args.voice_notes:
+        voice = _setup_voice(args, ask, say, services, effective, sensor, device, sample_rate, stop, state)
+    if voice:
+        capture = lambda rate, ms: voice[0].capture(rate, ms)  # noqa: E731 (flux partagé avec les notes vocales)
+    else:
+        capture = lambda rate, ms: services.capture(device, rate, ms)  # noqa: E731
+    service = NoiseCollectionService(repository, sensor, capture, sample_rate, args.window_ms)
 
     def on_measurement(measurement: NoiseMeasurement) -> None:
         if state["last_error"]:
@@ -367,8 +469,15 @@ def _run(args, ask, say, services: Services, config_path) -> int:
             stop_event=stop, on_measurement=on_measurement, on_error=on_error)
     except KeyboardInterrupt:
         say("\nArrêt demandé.")
+    finally:
+        if voice:
+            stop.set()
+            voice[0].close()
+            voice[1].join(timeout=5)
 
     say(f"{state['sent']} mesure(s) envoyée(s).")
+    if voice:
+        say(f"{voice[2].sent} note(s) vocale(s) envoyée(s).")
     if state["auth_failed"]:
         if effective.api_key == stored.api_key:  # clé saisie ici : on l'oublie pour la redemander
             save_config(replace(stored, api_key=""), config_path)
