@@ -18,8 +18,15 @@ def main() -> int:
     p.add_argument("--port", type=int, default=8085)
     p.add_argument("--host", default="0.0.0.0")
     a = p.parse_args()
-    _, repo = open_repository()
-    serve(repo, a.host, a.port)
+    session, repo = open_repository()
+    voice_repo = None
+    try:
+        from src.infrastructure.database.cassandra_voice_note_repository import CassandraVoiceNoteRepository
+
+        voice_repo = CassandraVoiceNoteRepository(session)
+    except Exception as exc:  # table absente : lancez scripts/setup_schema.py --apply
+        print(f"Notes vocales indisponibles ({exc}). Les courbes de niveau fonctionnent normalement.")
+    serve(repo, a.host, a.port, voice_repo)
     return 0
 
 

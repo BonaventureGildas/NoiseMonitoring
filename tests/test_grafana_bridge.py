@@ -60,3 +60,29 @@ def test_http_endpoints():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_voice_notes_endpoint_lists_recent_notes_of_real_sensors():
+    from datetime import datetime, timedelta, timezone
+
+    from src.domain.entities.voice_note import VoiceNote
+    from src.presentation.grafana_bridge import build_voice_notes
+
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+
+    class Sensor:
+        def __init__(self, sensor_id, simulated, last_seen):
+            self.sensor_id, self.is_simulated, self.last_seen = sensor_id, simulated, last_seen
+
+    class Repo:
+        def list_sensors(self):
+            return [Sensor("pc-1", False, now), Sensor("sim-1", True, now), Sensor("old", False, now - timedelta(days=3))]
+
+    class Voice:
+        def get_sensor_day_notes(self, sensor_id, day, limit=100):
+            return [VoiceNote(sensor_id, "PC", now - timedelta(minutes=5), 900, "bonjour"),
+                    VoiceNote(sensor_id, "PC", now - timedelta(hours=5), 900, "trop ancien")]
+
+    rows = build_voice_notes(Repo(), Voice(), {"minutes": ["60"]}, now=now)
+    assert [r["text"] for r in rows] == ["bonjour"] and rows[0]["sensor_id"] == "pc-1"
+    assert build_voice_notes(Repo(), None, {}, now=now) == []
