@@ -23,7 +23,7 @@ def load(monkeypatch, request):
     seen = {"clusters": 0}
 
     class FakeCluster:
-        def __init__(self, cloud, auth_provider):
+        def __init__(self, cloud, auth_provider, **kwargs):
             seen["clusters"] += 1
             seen["bundle_path"] = Path(cloud["secure_connect_bundle"])
             seen["zip_ok_at_init"] = zipfile.is_zipfile(seen["bundle_path"])
@@ -106,6 +106,7 @@ def test_missing_token_and_cluster_failure_cleanup(monkeypatch, load):
         module.CassandraConnection().connect()
 
     module, seen = load()
+    monkeypatch.setattr(module.time, "sleep", lambda s: None)
     seen["fail_cluster"] = True
     connection = module.CassandraConnection()
     with pytest.raises(RuntimeError):
