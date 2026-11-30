@@ -1,2 +1,4 @@
+# Dependances du client Windows (NoiseMonitoring.exe). Aucun driver Cassandra, aucun secret.
 numpy>=2.0,<3
 sounddevice>=0.5,<0.6
+vosk>=0.3.45,<0.4
