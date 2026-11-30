@@ -194,7 +194,7 @@
     {
       "id": 3,
       "type": "table",
-      "title": "Notes vocales (texte conservé 30 j ; extrait audio facultatif conservé 7 j — cliquer sur l'identifiant pour écouter)",
+      "title": "Notes vocales (texte conservé 30 j ; extrait audio facultatif conservé 7 j — cliquer sur « ▶ Écouter »)",
       "gridPos": {
         "h": 9,
         "w": 24,
@@ -220,7 +220,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 700
+                "value": 450
               }
             ]
           },
@@ -243,6 +243,27 @@
               {
                 "id": "custom.width",
                 "value": 110
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": ".+",
+                      "result": {
+                        "text": "▶ Écouter",
+                        "color": "blue"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
               }
             ]
           }
@@ -279,6 +300,11 @@
               "type": "string"
             },
             {
+              "selector": "id",
+              "text": "Écouter",
+              "type": "string"
+            },
+            {
               "selector": "text",
               "text": "Texte",
               "type": "string"
@@ -287,11 +313,6 @@
               "selector": "confidence",
               "text": "Confiance",
               "type": "number"
-            },
-            {
-              "selector": "id",
-              "text": "Écouter",
-              "type": "string"
             }
           ]
         }
