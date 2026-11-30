@@ -33,6 +33,7 @@ $args = @(
     "--name", "NoiseMonitoring",
     "--paths", ".",
     "--collect-all", "_sounddevice_data",
+    "--collect-all", "vosk",
     "--exclude-module", "cassandra",
     "--exclude-module", "fastapi",
     "--exclude-module", "uvicorn",

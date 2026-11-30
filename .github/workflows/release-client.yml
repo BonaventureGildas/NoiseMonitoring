@@ -1,0 +1,44 @@
+name: Release client Windows
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Tests (sans acces reseau ni micro)
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements-client.txt pytest
+          python -m pytest tests/test_client_app.py tests/test_client_config.py tests/test_http_repository.py tests/test_voice_notes.py -q
+
+      - name: Construire NoiseMonitoring.exe
+        shell: pwsh
+        run: ./scripts/build_client.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoiseMonitoring-windows
+          path: |
+            dist/NoiseMonitoring.exe
+            dist/NoiseMonitoring.exe.sha256
+
+      - name: Publier la Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/NoiseMonitoring.exe dist/NoiseMonitoring.exe.sha256 --title "NoiseMonitoring ${{ github.ref_name }}" --notes-file .github/release-notes.md

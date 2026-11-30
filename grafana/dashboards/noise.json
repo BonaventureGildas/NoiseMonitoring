@@ -34,14 +34,14 @@
             "lineWidth": 2,
             "showPoints": "auto"
           },
-          "displayName": "${__field.labels.hostname} (${__field.labels.sensor_id})"
+          "displayName": "${__field.labels.sensor_id} (${__field.labels.hostname})"
         },
         "overrides": []
       },
       "options": {
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         },
         "legend": {
           "displayMode": "list",
@@ -122,14 +122,14 @@
           "custom": {
             "lineWidth": 2
           },
-          "displayName": "${__field.labels.hostname} (${__field.labels.sensor_id})"
+          "displayName": "${__field.labels.sensor_id} (${__field.labels.hostname})"
         },
         "overrides": []
       },
       "options": {
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         },
         "legend": {
           "displayMode": "list",
@@ -185,6 +185,112 @@
             {
               "selector": "sensor_id",
               "text": "sensor_id",
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Notes vocales (texte conservé 30 j ; extrait audio facultatif conservé 7 j — cliquer sur l'identifiant pour écouter)",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "noise-infinity"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Texte"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 700
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Écouter"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Écouter l'extrait audio",
+                    "targetBlank": true,
+                    "url": "http://localhost:8085/voice-audio?id=${__value.raw}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "noise-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "url": "http://host.docker.internal:8085/voice-notes?minutes=60&limit=50",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "",
+          "columns": [
+            {
+              "selector": "time",
+              "text": "Heure",
+              "type": "timestamp"
+            },
+            {
+              "selector": "sensor_id",
+              "text": "PC",
+              "type": "string"
+            },
+            {
+              "selector": "text",
+              "text": "Texte",
+              "type": "string"
+            },
+            {
+              "selector": "confidence",
+              "text": "Confiance",
+              "type": "number"
+            },
+            {
+              "selector": "id",
+              "text": "Écouter",
               "type": "string"
             }
           ]
