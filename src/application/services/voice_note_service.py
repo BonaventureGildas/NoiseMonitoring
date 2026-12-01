@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 
 from src.capture.audio_processor import InvalidAudioError
-from src.capture.transcriber import TARGET_RATE, Transcription, resample, to_pcm16
+from src.capture.transcriber import TARGET_RATE, Transcription, normalize, resample, to_pcm16
 from src.capture.voice_activity import VoiceDetector
 from src.domain.entities.noise_measurement import SensorInfo
 from src.domain.entities.voice_note import MAX_TEXT_CHARS, VoiceNote
@@ -35,7 +35,7 @@ def to_wav(audio: np.ndarray, sample_rate_hz: int) -> bytes:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(TARGET_RATE)
-        wav.writeframes(to_pcm16(resample(audio, sample_rate_hz)))
+        wav.writeframes(to_pcm16(normalize(resample(audio, sample_rate_hz))))
     return buffer.getvalue()
 
 
@@ -56,12 +56,14 @@ class VoiceNoteService:
         on_note: Callable[[VoiceNote], None] | None = None,
         on_error: Callable[[Exception], None] | None = None,
         store_audio: bool = False,
+        on_debug: Callable[[str], None] | None = None,
     ) -> None:
         self._repository = repository
         self._transcriber = transcriber
         self._sensor = sensor
         self._rate = sample_rate_hz
         self._store_audio = store_audio
+        self._on_debug = on_debug
         # Avec l'audio, on borne l'énoncé à ~12 s pour que le fichier reste léger (<= 450 Ko).
         self._detector = detector or VoiceDetector(max_blocks=120 if store_audio else 300)
         self._block_len = max(1, int(sample_rate_hz * self._detector.block_ms / 1000))
@@ -88,6 +90,7 @@ class VoiceNoteService:
 
     def _handle(self, audio: np.ndarray) -> None:
         duration_ms = int(1000 * audio.size / self._rate)
+        self._debug(f"parole détectée ({duration_ms / 1000:.1f} s), transcription en cours...")
         try:
             result: Transcription = self._transcriber.transcribe(audio, self._rate)
         except Exception as exc:  # moteur de reconnaissance : ne doit jamais arrêter la collecte
@@ -95,11 +98,13 @@ class VoiceNoteService:
             return
         text = " ".join(result.text.split())[:MAX_TEXT_CHARS]
         if len(text) < MIN_TEXT_CHARS:  # aucun mot reconnu : bruit, musique, claquement...
+            self._debug("aucun mot reconnu : ignoré")
             return
         now = self._monotonic()
         while self._sent_at and now - self._sent_at[0] > 60:
             self._sent_at.popleft()
         if len(self._sent_at) >= MAX_NOTES_PER_MINUTE:
+            self._debug("limite de notes par minute atteinte : ignoré")
             return
         try:
             note = VoiceNote(
@@ -117,6 +122,10 @@ class VoiceNoteService:
         self.sent += 1
         if self._on_note:
             self._on_note(saved)
+
+    def _debug(self, message: str) -> None:
+        if self._on_debug:
+            self._on_debug(message)
 
     def _error(self, exc: Exception) -> None:
         if self._on_error:

@@ -42,6 +42,20 @@ def resample(audio: np.ndarray, rate: int, target: int = TARGET_RATE) -> np.ndar
     return np.interp(positions, np.arange(data.size), data).astype(np.float32)
 
 
+def normalize(audio: np.ndarray, target_peak: float = 0.5, max_gain: float = 60.0) -> np.ndarray:
+    """Amplifie une voix faible (micro peu sensible) avant reconnaissance et lecture.
+
+    Gain limité à max_gain pour ne pas transformer un silence en bruit fort ; jamais d'atténuation.
+    """
+    audio = np.asarray(audio, dtype=np.float64)
+    if audio.size == 0:
+        return audio
+    peak = float(np.max(np.abs(audio)))
+    if peak <= 1e-6 or peak >= target_peak:
+        return audio
+    return audio * min(target_peak / peak, max_gain)
+
+
 def to_pcm16(audio: np.ndarray) -> bytes:
     return (np.clip(audio, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
 
@@ -121,7 +135,7 @@ class VoskTranscriber:
     def transcribe(self, audio: np.ndarray, sample_rate: int) -> Transcription:
         recognizer = self._recognizer_cls(self._model, TARGET_RATE)
         recognizer.SetWords(True)
-        recognizer.AcceptWaveform(to_pcm16(resample(audio, sample_rate)))
+        recognizer.AcceptWaveform(to_pcm16(normalize(resample(audio, sample_rate))))
         result = json.loads(recognizer.FinalResult())
         text = " ".join(str(result.get("text", "")).split())
         confs = [w["conf"] for w in result.get("result", []) if "conf" in w]

@@ -476,3 +476,26 @@ def test_bridge_serves_audio_and_rejects_bad_ids():
     assert find_voice_audio(None, str(note_id)) is None
     with pytest.raises(ValueError):
         find_voice_audio(Voice(), "../../etc/passwd")
+
+
+def test_debug_messages_explain_what_happens():
+    messages = []
+    service, notes, _ = make_service(transcriber=FakeTranscriber("  "), on_debug=messages.append)
+    service.feed_samples(np.concatenate([quiet(2), tone(1.5, 0.05), quiet(2)]))
+    assert any("parole détectée" in m for m in messages) and any("aucun mot reconnu" in m for m in messages)
+    assert notes == []
+    silent, _, _ = make_service()  # sans on_debug : aucun effet
+    silent.feed_samples(np.concatenate([quiet(2), tone(1.5, 0.05), quiet(2)]))
+    assert silent.sent == 1
+
+
+def test_normalize_amplifies_quiet_voice_but_never_attenuates():
+    import numpy as np
+    from src.capture.transcriber import normalize
+    quiet = np.array([0.0, 0.01, -0.01, 0.005])
+    assert abs(np.max(np.abs(normalize(quiet))) - 0.5) < 1e-9
+    loud = np.array([0.0, 0.9, -0.9])
+    assert np.array_equal(normalize(loud), loud)
+    silence = np.zeros(4)
+    assert np.array_equal(normalize(silence), silence)
+    assert np.max(np.abs(normalize(np.array([1e-4, -1e-4])))) <= 1e-4 * 60 + 1e-12

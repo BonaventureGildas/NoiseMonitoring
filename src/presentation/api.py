@@ -182,3 +182,7 @@ def receive_measurement(data: NoiseMeasurementInput):
             status_code=500,
             detail="Erreur lors de l'enregistrement de la mesure."
         ) from exc
+
+# Notes vocales (texte transcrit + extrait audio facultatif)
+from src.presentation.voice_notes_api import build_voice_router  # noqa: E402
+app.include_router(build_voice_router(lambda: session, verify_api_key))

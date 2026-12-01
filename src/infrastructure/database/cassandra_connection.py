@@ -8,6 +8,7 @@ fermeture de la connexion ou à la sortie du programme.
 import atexit
 import os
 import tempfile
+import time
 from pathlib import Path
 
 from cassandra.auth import PlainTextAuthProvider
@@ -15,6 +16,14 @@ from cassandra.cluster import Cluster
 
 from src.infrastructure.configuration.settings import settings
 from src.infrastructure.database.bundle_loader import ENV_B64, load_bundle
+
+
+def _float_env(name: str, default: float) -> float:
+    try:
+        value = float(os.getenv(name, ""))
+        return value if value > 0 else default
+    except ValueError:
+        return default
 
 
 class CassandraConnection:
@@ -44,20 +53,31 @@ class CassandraConnection:
             password=settings.ASTRA_DB_APPLICATION_TOKEN
         )
 
+        # Réseau lent ou base qui se réveille : le délai par défaut du driver (5 s) est trop court.
+        timeout = _float_env("CASSANDRA_CONNECT_TIMEOUT_S", 30.0)
+        attempts = int(_float_env("CASSANDRA_CONNECT_ATTEMPTS", 3))
+        last_error = None
         try:
-            self.cluster = Cluster(
-                cloud={"secure_connect_bundle": str(self._temporary_bundle_path)},
-                auth_provider=auth_provider
-            )
-
-            self.session = self.cluster.connect(
-                settings.CASSANDRA_KEYSPACE
-            )
-
-            print("Connexion à Astra DB réussie.")
-
-            return self.session
-
+            for attempt in range(1, attempts + 1):
+                try:
+                    self.cluster = Cluster(
+                        cloud={"secure_connect_bundle": str(self._temporary_bundle_path)},
+                        auth_provider=auth_provider,
+                        connect_timeout=timeout,
+                        control_connection_timeout=timeout,
+                    )
+                    self.session = self.cluster.connect(settings.CASSANDRA_KEYSPACE)
+                    print("Connexion à Astra DB réussie.")
+                    return self.session
+                except Exception as error:
+                    last_error = error
+                    if self.cluster:
+                        self.cluster.shutdown()
+                        self.cluster = None
+                    if attempt < attempts:
+                        print(f"Connexion Astra DB échouée (essai {attempt}/{attempts}), nouvelle tentative...")
+                        time.sleep(3 * attempt)
+            raise last_error
         except Exception:
             if self.cluster:
                 self.cluster.shutdown()

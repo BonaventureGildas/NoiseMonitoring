@@ -374,3 +374,13 @@ def test_voice_notes_without_audio_flag_never_send_audio(tmp_path):
         run(["--api-url", api.url, "--voice-notes", "--max-measurements", "2"], Console(["cle-test", "", "", "", "oui"]),
             voice_services(api.url, repo, hub), tmp_path / "c.json")
     assert repo.notes and repo.notes[0].audio_wav is None
+
+
+def test_voice_debug_flag_shows_detection(tmp_path):
+    repo = FakeVoiceRepo()
+    hub = FakeHub(repo, speech_audio())
+    with FakeApi() as api:
+        console = Console(["cle-test", "", "", "", "oui"])
+        run(["--api-url", api.url, "--voice-debug", "--max-measurements", "2"], console,
+            voice_services(api.url, repo, hub), tmp_path / "c.json")
+    assert "[voix-debug] parole détectée" in console.text
